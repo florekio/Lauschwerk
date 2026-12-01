@@ -172,6 +172,38 @@ select {
   margin: 0 auto;
 }
 
+/* Scrolls without a visible bar: it would sit beside the centred column, mid-window. */
+.home {
+  scrollbar-width: none;
+}
+
+.home::-webkit-scrollbar {
+  display: none;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.section-head h2 {
+  margin-bottom: 0;
+}
+
+.search {
+  flex: 0 1 280px;
+  font-size: 0.9rem;
+}
+
+mark {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+  color: inherit;
+  border-radius: 3px;
+}
+
 .masthead p {
   color: var(--muted);
 }
@@ -425,3 +457,21 @@ input.chip {
 .tone-3 { color: var(--tone-3); }
 .tone-4 { color: var(--tone-4); }
 .tone-5 { color: var(--tone-5); }
+
+/* The native macOS popup button is shorter than a text field; draw the select
+   ourselves so every control in a form row has the same height and baseline. */
+.form select,
+.form input,
+.form button {
+  height: 36px;
+}
+
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 30px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23888' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  text-overflow: ellipsis;
+}

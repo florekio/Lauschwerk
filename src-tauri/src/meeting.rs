@@ -116,20 +116,82 @@ pub fn load(root: &Path, id: &str) -> Result<Meeting, String> {
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 
-pub fn list(root: &Path) -> Vec<MeetingSummary> {
+/// Lists meetings, newest first. With a query, keeps only the meetings where every
+/// word of it appears in the title, the source, a speaker name or the transcript
+/// (ignoring case), and previews the first transcript line that matches.
+pub fn list(root: &Path, query: &str) -> Vec<MeetingSummary> {
+    let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     let Ok(entries) = fs::read_dir(root) else { return Vec::new() };
     let mut meetings: Vec<MeetingSummary> = entries
         .flatten()
         .filter_map(|entry| {
             let bytes = fs::read(entry.path().join("meeting.json")).ok()?;
             let meeting: Meeting = serde_json::from_slice(&bytes).ok()?;
-            Some(meeting.summary())
+            search(&meeting, &terms)
         })
         .collect();
     meetings.sort_by(|a, b| b.started_at.cmp(&a.started_at));
     meetings
 }
 
+fn search(meeting: &Meeting, terms: &[String]) -> Option<MeetingSummary> {
+    let mut summary = meeting.summary();
+    if terms.is_empty() {
+        return Some(summary);
+    }
+    let lines: Vec<String> = meeting.segments.iter().map(|segment| segment.text.to_lowercase()).collect();
+    let mut haystack = format!("{}\n{}", meeting.title, meeting.target).to_lowercase();
+    for name in meeting.speakers.values() {
+        haystack.push('\n');
+        haystack.push_str(&name.to_lowercase());
+    }
+    for line in &lines {
+        haystack.push('\n');
+        haystack.push_str(line);
+    }
+    if !terms.iter().all(|term| haystack.contains(term.as_str())) {
+        return None;
+    }
+    if let Some(hit) = lines.iter().position(|line| terms.iter().any(|term| line.contains(term.as_str()))) {
+        let segment = &meeting.segments[hit];
+        let name = meeting.speakers.get(&segment.speaker).unwrap_or(&segment.speaker);
+        summary.preview = format!("{name}: {}", segment.text).chars().take(240).collect();
+    }
+    Some(summary)
+}
+
 pub fn delete(root: &Path, id: &str) -> Result<(), String> {
     fs::remove_dir_all(dir(root, id)?).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Meeting {
+        let mut meeting = Meeting::new("m1".into(), "Weekly Sync".into(), 0, "Zoom".into());
+        for (id, text) in ["Guten Morgen zusammen.", "The budget for Q3 is approved."].into_iter().enumerate() {
+            meeting.segments.push(Segment {
+                id: id as u64,
+                source: Source::App,
+                start_ms: 0,
+                end_ms: 1000,
+                text: text.into(),
+                speaker: SPEAKER_OTHERS.into(),
+            });
+        }
+        meeting
+    }
+
+    #[test]
+    fn search_matches_all_words_anywhere_and_previews_the_hit() {
+        let meeting = sample();
+        let terms = |query: &str| query.split_whitespace().map(str::to_lowercase).collect::<Vec<_>>();
+        assert!(search(&meeting, &terms("")).unwrap().preview.starts_with("Guten Morgen"));
+        // Words may come from different places: title and transcript.
+        let hit = search(&meeting, &terms("weekly BUDGET")).unwrap();
+        assert_eq!(hit.preview, "Others: The budget for Q3 is approved.");
+        assert!(search(&meeting, &terms("zoom")).is_some());
+        assert!(search(&meeting, &terms("budget holiday")).is_none());
+    }
 }

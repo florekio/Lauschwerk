@@ -72,11 +72,30 @@ function Home(props: {
   onError: (message: string) => void;
 }) {
   const { status, refresh, onOpen, onError } = props;
-  const [meetings, setMeetings] = useState<MeetingSummary[]>([]);
+  const [meetings, setMeetings] = useState<MeetingSummary[] | null>(null);
+  const [query, setQuery] = useState("");
+  const [hasMeetings, setHasMeetings] = useState(false);
 
+  // Search runs over the full transcripts in the backend; wait for a pause in typing.
   useEffect(() => {
-    api.listMeetings().then(setMeetings).catch((e) => onError(message(e)));
-  }, []);
+    let stale = false;
+    const timer = setTimeout(
+      () =>
+        api
+          .listMeetings(query)
+          .then((found) => {
+            if (stale) return;
+            setMeetings(found);
+            if (!query.trim()) setHasMeetings(found.length > 0);
+          })
+          .catch((e) => onError(message(e))),
+      query ? 150 : 0,
+    );
+    return () => {
+      stale = true;
+      clearTimeout(timer);
+    };
+  }, [query]);
 
   const ready = status?.permissions.screenRecording && status.asrReady;
 
@@ -91,19 +110,38 @@ function Home(props: {
       {ready && <NewRecording onStarted={(meeting) => onOpen(meeting.id)} onError={onError} />}
 
       <section>
-        <h2>Meetings</h2>
-        {meetings.length === 0 ? (
-          <p className="muted">Nothing recorded yet.</p>
+        <div className="section-head">
+          <h2>Meetings</h2>
+          {hasMeetings && (
+            <input
+              type="search"
+              className="search"
+              placeholder="Search titles and transcripts"
+              aria-label="Search meetings"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+            />
+          )}
+        </div>
+        {meetings === null ? null : meetings.length === 0 ? (
+          <p className="muted">{query.trim() ? `No meeting matches “${query.trim()}”.` : "Nothing recorded yet."}</p>
         ) : (
           <ul className="meetings">
             {meetings.map((meeting) => (
               <li key={meeting.id}>
                 <button className="meeting-row" onClick={() => onOpen(meeting.id)}>
-                  <span className="meeting-title">{meeting.title}</span>
+                  <span className="meeting-title">
+                    <Marked text={meeting.title} query={query} />
+                  </span>
                   <span className="muted">
                     {dateLabel(meeting.startedAt)} · {clock(meeting.durationMs)} · {meeting.target}
                   </span>
-                  {meeting.preview && <span className="preview">{meeting.preview}</span>}
+                  {meeting.preview && (
+                    <span className="preview">
+                      <Marked text={meeting.preview} query={query} />
+                    </span>
+                  )}
                 </button>
               </li>
             ))}
@@ -112,6 +150,16 @@ function Home(props: {
       </section>
     </main>
   );
+}
+
+/** Renders text with every occurrence of the query's words highlighted. */
+function Marked(props: { text: string; query: string }) {
+  const words = props.query.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return <>{props.text}</>;
+  const escaped = words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  // split() with a capture group puts the matches at the odd positions.
+  const parts = props.text.split(new RegExp(`(${escaped.join("|")})`, "gi"));
+  return <>{parts.map((part, index) => (index % 2 ? <mark key={index}>{part}</mark> : part))}</>;
 }
 
 function Setup(props: { status: Status; refresh: () => void; onError: (message: string) => void }) {

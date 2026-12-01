@@ -68,7 +68,7 @@ export const api = {
   downloadModel: (key: string) => invoke("download_model", { key }),
   startMeeting: (target: Target, title: string) => invoke<Meeting>("start_meeting", { target, title }),
   stopMeeting: () => invoke<Meeting>("stop_meeting"),
-  listMeetings: () => invoke<MeetingSummary[]>("list_meetings"),
+  listMeetings: (query = "") => invoke<MeetingSummary[]>("list_meetings", { query }),
   getMeeting: (id: string) => invoke<Meeting>("get_meeting", { id }),
   renameSpeaker: (id: string, speaker: string, name: string) =>
     invoke<Meeting>("rename_speaker", { id, speaker, name }),

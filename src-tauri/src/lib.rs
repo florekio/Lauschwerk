@@ -211,8 +211,8 @@ fn stop_meeting(app: AppHandle, state: State<AppState>) -> Result<Meeting, Strin
 }
 
 #[tauri::command(async)]
-fn list_meetings(app: AppHandle) -> Result<Vec<MeetingSummary>, String> {
-    Ok(meeting::list(&meetings_dir(&app)?))
+fn list_meetings(app: AppHandle, query: Option<String>) -> Result<Vec<MeetingSummary>, String> {
+    Ok(meeting::list(&meetings_dir(&app)?, query.as_deref().unwrap_or("")))
 }
 
 #[tauri::command(async)]

@@ -1,6 +1,6 @@
 [package]
 name = "lauschwerk"
-version = "0.1.0"
+version = "0.2.0"
 description = "Local meeting transcription for macOS"
 authors = ["Florian Stein"]
 edition = "2024"
