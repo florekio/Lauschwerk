@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+          rustc --version
+          cmake --version
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build frontend
+        # Also type-checks. The Rust build embeds dist/, so this has to come first.
+        run: pnpm build
+
+      - name: Test
+        # build.rs compiles the Swift capture helper as part of this.
+        run: cargo test --release
+        working-directory: src-tauri
+
+      - name: Build app (ad-hoc signed)
+        run: pnpm tauri build --bundles app
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          APP="src-tauri/target/release/bundle/macos/Lauschwerk.app"
+          test -d "$APP" || { echo "::error::App bundle not found at $APP"; exit 1; }
+          ditto -c -k --keepParent "$APP" Lauschwerk-arm64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lauschwerk-arm64
+          path: Lauschwerk-arm64.zip
+          retention-days: 14
