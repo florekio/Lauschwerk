@@ -6,6 +6,7 @@
 //! Input must be 16 kHz mono 16-bit PCM. Prints the resulting meeting as JSON.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 
@@ -57,7 +58,7 @@ fn main() -> Result<(), String> {
         std::thread::spawn(move || pipeline::record(chunk_rx, &dir, utterance_tx, sink))
     };
     let started = std::time::Instant::now();
-    pipeline::transcribe(model, utterance_rx, shared.clone(), &root, sink);
+    pipeline::transcribe(model, utterance_rx, shared.clone(), &root, sink, &AtomicBool::new(false));
     recorder.join().unwrap();
     eprintln!("transcribed {:.1} s of audio in {:.1} s", longest as f64 / 16000.0, started.elapsed().as_secs_f64());
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   api,
   clock,
@@ -65,6 +66,9 @@ export default function App() {
   );
 }
 
+/** What macOS can decode. Ogg, Opus and WebM are not among it. */
+const AUDIO_EXTENSIONS = ["wav", "mp3", "m4a", "aac", "aif", "aiff", "caf", "flac", "mp4", "m4v", "mov"];
+
 function Home(props: {
   status: Status | null;
   refresh: () => void;
@@ -99,6 +103,19 @@ function Home(props: {
 
   const ready = status?.permissions.screenRecording && status.asrReady;
 
+  const importFile = async () => {
+    try {
+      const path = await open({
+        title: "Transcribe an audio or video file",
+        multiple: false,
+        filters: [{ name: "Audio and video", extensions: AUDIO_EXTENSIONS }],
+      });
+      if (path) onOpen((await api.importAudio(path)).id);
+    } catch (e) {
+      onError(message(e));
+    }
+  };
+
   return (
     <main className="home">
       <header className="masthead">
@@ -123,6 +140,7 @@ function Home(props: {
               onKeyDown={(e) => e.key === "Escape" && setQuery("")}
             />
           )}
+          {status?.asrReady && <button onClick={importFile}>Transcribe a file…</button>}
         </div>
         {meetings === null ? null : meetings.length === 0 ? (
           <p className="muted">{query.trim() ? `No meeting matches “${query.trim()}”.` : "Nothing recorded yet."}</p>
@@ -330,7 +348,12 @@ function MeetingView(props: { id: string; onClose: () => void; onError: (message
         onError(payload.message);
       }
     });
-    const phases = listen<string>("lauschwerk-phase", ({ payload }) => setPhase(payload));
+    const phases = listen<string>("lauschwerk-phase", ({ payload }) => {
+      if (payload !== "done") return setPhase(payload);
+      // A file finishes on its own, without Stop being pressed.
+      setPhase(null);
+      api.getMeeting(id).then(setMeeting).catch((e) => onError(message(e)));
+    });
     const timer = setInterval(() => setNow(Date.now()), 500);
     return () => {
       void events.then((stop) => stop());
@@ -388,6 +411,8 @@ function MeetingView(props: { id: string; onClose: () => void; onError: (message
   };
 
   const used = [...new Set(meeting.segments.map((s) => s.speaker))].sort();
+  const importing = recording && meeting.imported === true;
+  const transcribedMs = meeting.segments.reduce((end, s) => Math.max(end, s.endMs), 0);
   const elapsed = recording ? Math.max(0, now - meeting.startedAt * 1000) : meeting.durationMs;
 
   return (
@@ -408,13 +433,21 @@ function MeetingView(props: { id: string; onClose: () => void; onError: (message
         </div>
         {recording ? (
           <div className="live">
-            <Meter label="Others" level={levels.app} />
-            <Meter label="Me" level={levels.mic} />
-            <span className="timer">
-              <span className="dot" aria-hidden /> {clock(elapsed)}
-            </span>
-            <button className="danger" onClick={stop} disabled={phase !== null}>
-              {phase ? (PHASES[phase] ?? "Stopping…") : "Stop"}
+            {importing ? (
+              <span className="timer">
+                {clock(transcribedMs)} of {clock(meeting.durationMs)}
+              </span>
+            ) : (
+              <>
+                <Meter label="Others" level={levels.app} />
+                <Meter label="Me" level={levels.mic} />
+                <span className="timer">
+                  <span className="dot" aria-hidden /> {clock(elapsed)}
+                </span>
+              </>
+            )}
+            <button className={importing ? "" : "danger"} onClick={stop} disabled={phase !== null}>
+              {phase ? (PHASES[phase] ?? "Stopping…") : importing ? "Cancel" : "Stop"}
             </button>
           </div>
         ) : (
@@ -451,7 +484,7 @@ function MeetingView(props: { id: string; onClose: () => void; onError: (message
         }}
       >
         {meeting.segments.length === 0 && (
-          <p className="muted">{recording ? "Listening… text appears after each sentence." : "No speech was detected."}</p>
+          <p className="muted">{importing ? "Transcribing the file…" : recording ? "Listening… text appears after each sentence." : "No speech was detected."}</p>
         )}
         {turns(meeting.segments).map((turn) => (
           <article key={turn.segments[0].id} className="turn">

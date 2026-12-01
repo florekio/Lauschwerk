@@ -18,6 +18,8 @@ export interface Meeting {
   durationMs: number;
   target: string;
   recording: boolean;
+  /** Transcribed from a file instead of recorded live. */
+  imported?: boolean;
   diarized: boolean;
   speakers: Record<string, string>;
   segments: Segment[];
@@ -67,6 +69,7 @@ export const api = {
   listApps: () => invoke<AppInfo[]>("list_apps"),
   downloadModel: (key: string) => invoke("download_model", { key }),
   startMeeting: (target: Target, title: string) => invoke<Meeting>("start_meeting", { target, title }),
+  importAudio: (path: string) => invoke<Meeting>("import_audio", { path }),
   stopMeeting: () => invoke<Meeting>("stop_meeting"),
   listMeetings: (query = "") => invoke<MeetingSummary[]>("list_meetings", { query }),
   getMeeting: (id: string) => invoke<Meeting>("get_meeting", { id }),

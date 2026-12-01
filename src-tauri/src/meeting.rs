@@ -34,6 +34,9 @@ pub struct Meeting {
     pub duration_ms: u64,
     pub target: String,
     pub recording: bool,
+    /// Transcribed from a file instead of recorded live.
+    #[serde(default)]
+    pub imported: bool,
     pub diarized: bool,
     pub speakers: BTreeMap<String, String>,
     pub segments: Vec<Segment>,
@@ -65,6 +68,7 @@ impl Meeting {
             duration_ms: 0,
             target,
             recording: true,
+            imported: false,
             diarized: false,
             speakers,
             segments: Vec::new(),

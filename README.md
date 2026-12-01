@@ -13,6 +13,9 @@ library, [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp).
 - **Live transcript** while the meeting runs, in 25 European languages including
   English and German (Parakeet), running on the GPU.
 - **Any source**: one app such as Zoom, Teams or a browser, or all system audio.
+- **Files too**: transcribe an existing recording (wav, mp3, m4a, aac, aiff, caf,
+  flac) or the sound of a video (mp4, mov).
+- **Search** across titles and full transcripts.
 - **Speaker detection** after the meeting for up to four remote speakers
   (Sortformer). Speakers can be renamed.
 - **Recordings kept**: each meeting is a folder with `meeting.json`, `app.wav` and
@@ -44,6 +47,10 @@ again after an update.
 3. **Stop**. Speaker detection runs and replaces "Others" with Speaker 1, 2, …
 4. Click a speaker name to rename it, or copy the transcript as Markdown.
 
+To transcribe a recording you already have, choose **Transcribe a file…** next to
+the meeting list. It appears as a meeting, with all speakers detected from the one
+audio track. Ogg, Opus and WebM files are not supported.
+
 Use headphones. Without them the microphone also hears the other participants and
 their words can appear twice.
 
@@ -73,6 +80,8 @@ Two examples exercise the pipeline without the UI:
 cd src-tauri
 # WAV files (16 kHz mono 16-bit) through transcription and speaker detection; needs no permissions
 cargo run --release --example offline -- app.wav [mic.wav]
+# a sound or video file, the way "Transcribe a file…" does it
+cargo run --release --example file -- recording.mp3
 # real capture for a few seconds
 cargo run --release --example live -- <pid | system> <seconds>
 ```

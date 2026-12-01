@@ -117,6 +117,14 @@ pub fn list_apps() -> Result<Vec<AppInfo>, String> {
     serde_json::from_slice(&run_helper(&["list"])?).map_err(|e| e.to_string())
 }
 
+/// Length in seconds of the audio in a sound or video file; an error if macOS cannot read it.
+pub fn probe(file: &Path) -> Result<f64, String> {
+    let file = file.to_str().ok_or("the file name is not valid text")?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&run_helper(&["probe", "--file", file])?).map_err(|e| e.to_string())?;
+    value.get("seconds").and_then(|s| s.as_f64()).ok_or_else(|| "could not read the file's length".into())
+}
+
 pub struct Capture {
     child: Child,
     stdin: Option<ChildStdin>,
@@ -131,11 +139,32 @@ impl Capture {
         on_error: impl Fn(String) + Send + 'static,
     ) -> Result<Capture, String> {
         let mut command = Command::new(helper_path());
-        command.arg("capture").arg("--exit-on-stdin-close");
+        command.arg("capture");
         match target {
             Target::App { pid, .. } => command.arg("--pid").arg(pid.to_string()),
             Target::System => command.arg("--system"),
         };
+        Capture::spawn(command, chunks, on_error)
+    }
+
+    /// Streams the audio of a sound or video file as if it were app audio. The
+    /// channel closes when the whole file has been read.
+    pub fn decode(
+        file: &Path,
+        chunks: Sender<Chunk>,
+        on_error: impl Fn(String) + Send + 'static,
+    ) -> Result<Capture, String> {
+        let mut command = Command::new(helper_path());
+        command.arg("decode").arg("--file").arg(file);
+        Capture::spawn(command, chunks, on_error)
+    }
+
+    fn spawn(
+        mut command: Command,
+        chunks: Sender<Chunk>,
+        on_error: impl Fn(String) + Send + 'static,
+    ) -> Result<Capture, String> {
+        command.arg("--exit-on-stdin-close");
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

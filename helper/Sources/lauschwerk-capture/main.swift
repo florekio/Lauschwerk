@@ -5,6 +5,8 @@
 //   lauschwerk-capture list
 //   lauschwerk-capture capture (--pid N | --bundle ID | --system) [--no-mic] [--mic-device ID]
 //                        [--wav-dir DIR --seconds S] [--exit-on-stdin-close]
+//   lauschwerk-capture probe --file PATH                  (prints the duration of a sound or video file)
+//   lauschwerk-capture decode --file PATH                 (streams a file's audio as 'A' frames)
 //
 // Without --wav-dir, audio is written to stdout as frames:
 //   tag u8 ('A' = app audio, 'M' = microphone) | pts f64 LE (seconds) | count u32 LE | count * f32 LE
@@ -40,6 +42,18 @@ func printJSON(_ object: Any) {
     else { return }
     FileHandle.standardOutput.write(data)
     FileHandle.standardOutput.write(Data([0x0A]))
+}
+
+/// Writes one audio frame to stdout in the format described at the top of this file.
+func writeFrame(tag: UInt8, pts: Double, samples: [Float]) {
+    var frame = Data(capacity: 13 + samples.count * 4)
+    frame.append(tag)
+    withUnsafeBytes(of: pts.bitPattern.littleEndian) { frame.append(contentsOf: $0) }
+    withUnsafeBytes(of: UInt32(samples.count).littleEndian) { frame.append(contentsOf: $0) }
+    samples.withUnsafeBufferPointer { frame.append(Data(buffer: $0)) }
+    let written = frame.withUnsafeBytes { fwrite($0.baseAddress, 1, $0.count, stdout) }
+    if written != frame.count { exit(0) }  // parent went away
+    fflush(stdout)
 }
 
 func writeWav(_ samples: [Float], to url: URL) throws {
@@ -163,14 +177,7 @@ final class Capturer: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureAudio
             if tag == 0x41 { appSamples.append(contentsOf: samples) } else { micSamples.append(contentsOf: samples) }
             return
         }
-        var frame = Data(capacity: 13 + samples.count * 4)
-        frame.append(tag)
-        withUnsafeBytes(of: pts.bitPattern.littleEndian) { frame.append(contentsOf: $0) }
-        withUnsafeBytes(of: UInt32(samples.count).littleEndian) { frame.append(contentsOf: $0) }
-        samples.withUnsafeBufferPointer { frame.append(Data(buffer: $0)) }
-        let written = frame.withUnsafeBytes { fwrite($0.baseAddress, 1, $0.count, stdout) }
-        if written != frame.count { exit(0) }  // parent went away
-        fflush(stdout)
+        writeFrame(tag: tag, pts: pts, samples: samples)
     }
 }
 
@@ -188,6 +195,30 @@ func shareableContent() async -> SCShareableContent {
         return try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
     } catch {
         fail("cannot read shareable content (screen recording permission missing?): \(error.localizedDescription)", code: 3)
+    }
+}
+
+// MARK: - Audio files
+
+/// Opens the audio of a sound or video file. Returns the tracks and the duration in seconds.
+func openAudioFile() async -> (AVURLAsset, [AVAssetTrack], Double) {
+    guard let path = option("--file") else { fail("missing --file PATH") }
+    guard FileManager.default.isReadableFile(atPath: path) else { fail("the file cannot be read") }
+    let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+    do {
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        guard !tracks.isEmpty else { fail("this file contains no audio that macOS can read") }
+        // The audio's own length: a video's picture track can run longer.
+        var seconds = 0.0
+        for track in tracks {
+            let end = try await track.load(.timeRange).end.seconds
+            if end.isFinite { seconds = max(seconds, end) }
+        }
+        // Some containers (Ogg) open fine but report nothing that can be decoded.
+        guard seconds > 0 else { fail("this file contains no audio that macOS can read") }
+        return (asset, tracks, seconds)
+    } catch {
+        fail("this file is not an audio format macOS can read")
     }
 }
 
@@ -353,8 +384,53 @@ func run() async {
             emit(["event": "stopped"])
         }
 
+    case "probe":
+        let (_, _, seconds) = await openAudioFile()
+        printJSON(["seconds": seconds])
+
+    case "decode":
+        let (asset, tracks, seconds) = await openAudioFile()
+        if flag("--exit-on-stdin-close") {
+            Thread.detachNewThread {
+                var byte: UInt8 = 0
+                while read(STDIN_FILENO, &byte, 1) > 0 {}
+                exit(0)
+            }
+        }
+        // The reader decodes, mixes all audio tracks down and resamples in one go.
+        let output = AVAssetReaderAudioMixOutput(audioTracks: tracks, audioSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: targetSampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ])
+        guard let reader = try? AVAssetReader(asset: asset), reader.canAdd(output) else { fail("cannot decode this file") }
+        reader.add(output)
+        guard reader.startReading() else { fail("cannot decode this file: \(reader.error?.localizedDescription ?? "unknown error")") }
+        emit(["event": "started", "sampleRate": Int(targetSampleRate), "seconds": seconds])
+
+        var written = 0
+        while let buffer = output.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
+            var samples = [Float](repeating: 0, count: CMBlockBufferGetDataLength(block) / MemoryLayout<Float>.size)
+            guard !samples.isEmpty else { continue }
+            let status = samples.withUnsafeMutableBytes {
+                CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: $0.count, destination: $0.baseAddress!)
+            }
+            guard status == kCMBlockBufferNoErr else { fail("cannot decode this file") }
+            writeFrame(tag: 0x41, pts: Double(written) / targetSampleRate, samples: samples)
+            written += samples.count
+        }
+        if reader.status == .failed {
+            fail("decoding stopped early: \(reader.error?.localizedDescription ?? "unknown error")")
+        }
+        emit(["event": "stopped", "seconds": Double(written) / targetSampleRate])
+
     default:
-        fail("usage: lauschwerk-capture permission [--request] | list | capture (--pid N | --bundle ID | --system) [--no-mic] [--mic-device ID] [--wav-dir DIR --seconds S] [--exit-on-stdin-close]")
+        fail("usage: lauschwerk-capture permission [--request] | list | probe --file PATH | decode --file PATH [--exit-on-stdin-close] | capture (--pid N | --bundle ID | --system) [--no-mic] [--mic-device ID] [--wav-dir DIR --seconds S] [--exit-on-stdin-close]")
     }
 }
 

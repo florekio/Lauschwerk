@@ -15,6 +15,8 @@ swift build -c release
 | --- | --- |
 | `permission [--request]` | Prints `{"screenRecording": bool, "microphone": bool}`. With `--request`, macOS shows its permission prompts. |
 | `list` | Prints the running apps as JSON (`pid`, `name`, `bundleId`). |
+| `probe --file PATH` | Prints `{"seconds": n}`, the length of the audio in a sound or video file. Fails if macOS cannot decode it. |
+| `decode --file PATH` | Streams the file's audio as `A` frames, all tracks mixed to mono, then exits. Accepts `--exit-on-stdin-close`. |
 | `capture (--pid N \| --bundle ID \| --system)` | Captures one app, or all system audio, plus the microphone. |
 
 Options for `capture`:

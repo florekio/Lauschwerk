@@ -3,6 +3,7 @@
 //!
 //!   cargo run --release --example live -- <pid | system> <seconds>
 
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -47,7 +48,7 @@ fn main() -> Result<(), String> {
     let shared = Arc::new(Mutex::new(record));
     let transcriber = {
         let shared = shared.clone();
-        std::thread::spawn(move || pipeline::transcribe(model, utterance_rx, shared, &root, sink))
+        std::thread::spawn(move || pipeline::transcribe(model, utterance_rx, shared, &root, sink, &AtomicBool::new(false)))
     };
 
     std::thread::sleep(Duration::from_secs(seconds));
