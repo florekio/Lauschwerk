@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   build-release:
-    runs-on: macos-26
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
